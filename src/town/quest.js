@@ -227,7 +227,7 @@ export class HeirloomQuest {
   }
 
   currentTarget() {
-    return { [S.FIND_CORD]: 'cart', [S.TAKE_BELL]: 'bell' }[this.state] || null;
+    return { [S.TAKE_BELL]: 'bell' }[this.state] || null; // the cart's clues glint individually (hunt.js)
   }
 
   syncWorld() {

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Town, townSpawn } from './town.js';
+import { Town, townSpawn, glintTexture } from './town.js';
 import { HeirloomQuest, S } from './quest.js';
 import { Villager } from './villagers.js';
 import { Tanuki } from './tanuki.js';
@@ -42,6 +42,89 @@ const VILLAGERS = [
   },
 ];
 
+// The investigation: every clue is examined (or heard) -> a question about it opens at once -> a correct
+// answer records the clue ("Clue Discovered!") and unlocks the next step. Wrong answers explain why and
+// let the player try again. Five clues lead to the final deduction: who the thief is.
+const CLUE_TOTAL = 5;
+const CLUES = {
+  cord: {
+    name: 'Torn cord',
+    question: 'The bell cord was <b>torn, not cut</b> — frayed and chewed. What does that tell you?',
+    options: [
+      ['Someone cut it with a knife and ran', false, 'A knife leaves a <b>clean cut</b>. This cord is frayed and chewed — look at the ends again.'],
+      ['Something pulled it free with its teeth', true, ''],
+      ['The old cord simply snapped', false, 'An old cord snaps in one place. This one is <b>chewed</b> along its length, as if by small teeth.'],
+    ],
+    found: 'The red-and-white bell cord was chewed through, not cut.',
+    why: 'The thief used its <b>teeth</b>, not a blade — this was no ordinary festival-goer.',
+  },
+  crumbs: {
+    name: 'Dango crumbs',
+    question: 'Sticky <b>pink-and-white dango crumbs</b> and a licked-clean skewer lie on the cart boards. What do they suggest?',
+    options: [
+      ['Hanae dropped her own snack', false, 'Hanae runs the procession — she would not leave a <b>licked-clean</b> skewer on the heirloom cart. Someone was eating here.'],
+      ['The thief has a sweet tooth and was eating dango', true, ''],
+      ['They are an offering left for the bell', false, 'Offerings are placed neatly, not <b>scattered and licked clean</b>. Someone was snacking.'],
+    ],
+    found: 'Pink-and-white dango crumbs and a licked-clean skewer on the cart.',
+    why: 'The thief <b>loves dango</b> — whoever sells dango in town may have seen it.',
+  },
+  tracks: {
+    name: 'Paw prints',
+    question: 'Small <b>four-toed paw prints</b>, too small for a dog, lead away from the cart. What made them, and where did it go?',
+    options: [
+      ['A child in straw sandals, heading south', false, 'Sandals leave long flat prints, not <b>four toes</b> — and these lead <b>north</b>, not south.'],
+      ['A small four-legged animal, heading north', true, ''],
+      ['A large dog, heading west', false, 'The prints are <b>too small for a dog</b>, and they lead <b>north</b>.'],
+    ],
+    found: 'Small four-toed paw prints leading from the cart toward the north path.',
+    why: 'The thief is a <b>small animal</b> — and it went <b>north</b>.',
+  },
+  kenta: {
+    name: 'Kenta’s sighting',
+    question: 'Kenta saw a small, masked, furry thing run up the <b>north path</b> with something that jingled. Does his story fit your evidence?',
+    options: [
+      ['No — the paw prints lead south', false, 'Check your journal (J): the paw prints at the cart lead <b>north</b>.'],
+      ['Yes — a small animal, heading north, like the paw prints', true, ''],
+      ['No — the thief was a big two-legged figure', false, 'The chewed cord and the tiny four-toed prints point to a <b>small animal</b>, not a big person.'],
+    ],
+    found: 'Kenta saw a small masked animal run up the north path, carrying something that jingled. His dango vanished yesterday when the taiko started.',
+    why: 'An eyewitness confirms the paw prints: the thief hides <b>up the north path</b>.',
+  },
+  den: {
+    name: 'The den',
+    question: 'The den is empty. A chewed festival programme reads “<b>Taiko performance — 19:00</b>”. When does the thief come out?',
+    options: [
+      ['At dawn, when the town sleeps', false, 'Nothing points to dawn. Kenta’s dango vanished in the <b>evening</b> — and look at what the programme says.'],
+      ['When someone leaves food out', false, 'Food is what it steals, not what calls it out. Kenta’s dango went missing <b>at a particular moment</b> — when?'],
+      ['When the festival drums play', true, ''],
+    ],
+    found: 'A den of dry leaves with six licked-clean dango skewers and a chewed programme: “Taiko performance — 19:00”.',
+    why: 'The thief comes out <b>when the taiko drums play</b> and everyone looks the other way.',
+  },
+};
+// Optional witnesses: their stories don't fit the evidence (checking them is good detective work, but not required).
+const STATEMENTS = {
+  goro: {
+    name: 'Goro’s account',
+    question: 'Goro says a <b>big fellow on two legs</b> left through the <b>south gate</b> — but admits his eyes are poor after dark. Does that fit your evidence?',
+    options: [
+      ['Yes — the thief went south', false, 'The paw prints at the cart lead <b>north</b>, and the thief is <b>small</b>. Goro’s eyes may be playing tricks.'],
+      ['No — the thief is small and four-footed, and went north', true, ''],
+    ],
+    note: 'A big two-legged figure at the south gate. Doesn’t fit the small, four-footed thief or the northward prints.',
+  },
+  aiko: {
+    name: 'Aiko’s account',
+    question: 'Aiko only <b>heard rustling and a cat</b> in the west alley. Does that help you find the thief?',
+    options: [
+      ['Yes — search the west alley', false, 'Aiko only <b>heard</b> something, and the prints don’t go west. A cat is not a jingling bell thief.'],
+      ['No — it doesn’t match the evidence', true, ''],
+    ],
+    note: 'Rustling and a cat in the west alley. Doesn’t match the jingling thief or the northward prints.',
+  },
+};
+
 export class TreasureHunt {
   constructor({ world, player, ui, onArea, onComplete, onFinale }) {
     this.onComplete = onComplete;
@@ -83,39 +166,51 @@ export class TreasureHunt {
       // Interaction depends on perception: a villager who has not noticed you must be hailed first.
       this.world.interactables.push({
         id: `villager-${v.def.key}`, pos: v.pos, radius: 1.9, enabled: inTown,
-        label: () => (v.noticed ? `Talk to ${v.name}` : `Call out to ${v.name}`),
+        label: `Talk to ${v.name}`,
         action: () => this.interact(v),
       });
     }
-    // Investigation 1: three pieces of evidence at the cart, examined separately, then a deduction.
+    // Investigation 1: three pieces of evidence at the cart, each with its own question, then a deduction.
     this.evidence = new Set();
+    this.clues = new Set(); // discovered clues (cord, crumbs, tracks, kenta, den)
+    this.checked = new Set(); // optional witness statements already weighed
     const cart = Q.worldPoint('cart');
     const EVIDENCE = [
-      ['cord', -0.9, 0, 'Inspect the torn cord', 'The red-and-white bell cord is <b>torn, not cut</b> — frayed and chewed, as if pulled free by small teeth.'],
-      ['crumbs', 0.9, 0, 'Inspect the cart boards', 'Sticky <b>pink-and-white dango crumbs</b> are scattered over the boards, and a skewer has been licked clean.'],
-      ['tracks', 0, -1.3, 'Inspect the tracks in the dust', 'Small <b>four-toed paw prints</b>, too small for a dog, lead away from the cart <b>toward the north path</b>.'],
+      ['cord', -0.9, 0, 'Investigate the torn cord', 'The red-and-white bell cord is <b>torn, not cut</b> — frayed and chewed, as if pulled free by small teeth.'],
+      ['crumbs', 0.9, 0, 'Investigate the cart boards', 'Sticky <b>pink-and-white dango crumbs</b> are scattered over the boards, and a skewer has been licked clean.'],
+      ['tracks', 0, -1.3, 'Investigate the tracks in the dust', 'Small <b>four-toed paw prints</b>, too small for a dog, lead away from the cart <b>toward the north path</b>.'],
     ];
+    const H = this;
+    this.spots = {}; // clue spots that get a small glint while they still need investigating
     for (const [key, dx, dz, label, text] of EVIDENCE) {
+      const pos = cart.clone().add(new THREE.Vector3(dx, 0, dz));
+      this.spots[key] = { pos, active: () => this.area === 'town' && Q.state === S.FIND_CORD && !this.evidence.has(key) };
       this.world.interactables.push({
-        id: `evidence-${key}`, pos: cart.clone().add(new THREE.Vector3(dx, 0, dz)), radius: 1.2, priority: true,
+        id: `evidence-${key}`, pos, radius: 1.5,
+        get priority() { return !H.evidence.has(key); }, // an un-examined clue wins over one already noted
         label: () => (this.evidence.has(key) ? `${label} (noted)` : label),
         enabled: () => inTown() && Q.state === S.FIND_CORD,
         action: () => {
           sfx.chime();
-          this.dialog([{ name: 'Evidence', role: `${this.evidence.size + (this.evidence.has(key) ? 0 : 1)} / 3`, text }], () => {
+          if (this.evidence.has(key)) {
+            // Already solved: re-read it; if the cart deduction is still open, offer it again.
+            return this.dialog([{ name: 'Evidence', role: 'Already in your journal', text }], () => this.evidence.size === 3 && this.deduceThief());
+          }
+          // Examine -> its question opens as soon as the text is read -> correct answer = clue discovered.
+          this.dialog([{ name: 'Evidence', role: 'Investigating', text }], () => this.ask(key, () => {
             this.evidence.add(key);
-            Q.note({ cord: 'Torn cord', crumbs: 'Dango crumbs', tracks: 'Paw prints' }[key], text.replace(/<[^>]+>/g, ''));
-            if (this.evidence.size === 3) this.deduceThief();
-            else this.ui.toast(`Evidence noted (${this.evidence.size} / 3)`);
-          });
+            const all = this.evidence.size === 3;
+            this.discover(key, pos, () => all && this.deduceThief(), all ? 'Put the three clues together: what took the bell?' : this.progressObjective());
+          }));
         },
       });
     }
     // Investigation 3: the den at the end of the north path (only once the right lead is followed).
     this.denPos = this.town.toWorld(1.7, -12.8);
+    this.spots.den = { pos: this.denPos, active: () => this.area === 'town' && Q.state === S.ASK_SHOPKEEPER && this.lead === 'north' };
     this.world.interactables.push({
-      id: 'den', pos: this.denPos, radius: 1.8, priority: true,
-      label: 'Search the hollow under the bushes',
+      id: 'den', pos: this.denPos, radius: 2.2, priority: true,
+      label: 'Investigate the hollow under the bushes',
       enabled: () => inTown() && Q.state === S.ASK_SHOPKEEPER && this.lead === 'north',
       action: () => {
         sfx.chime();
@@ -123,8 +218,8 @@ export class TreasureHunt {
           { name: 'The hollow', text: 'A nest of dry leaves — and <b>six licked-clean dango skewers</b>. The thief lives here.' },
           { name: 'The hollow', text: 'Pinned under a skewer: a crumpled <b>festival programme</b>. One line is chewed: “<b>Taiko performance — 19:00</b>”. The leaves are flattened as if something left in a hurry.' },
         ], () => {
-          Q.note('The den', 'Dango skewers and a chewed festival programme: “Taiko performance — 19:00”.');
-          this.deduceWhen();
+          if (this.clues.has('den')) return this.deduceWho(); // clue already recorded: straight to the final deduction
+          this.ask('den', () => this.discover('den', this.denPos, () => this.deduceWho(), 'All five clues found — make your final deduction: who is the thief?'));
         });
       },
     });
@@ -138,8 +233,85 @@ export class TreasureHunt {
       label: 'Pick up the Kagura Bell', enabled: () => inTown() && Q.state === S.TAKE_BELL,
       action: () => this.takeBell(),
     });
+    this.spotGlints = {};
+    for (const key of Object.keys(this.spots)) {
+      const g = new THREE.Sprite(new THREE.SpriteMaterial({ map: glintTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      g.scale.setScalar(0.4);
+      g.visible = false;
+      this.town.root.parent.add(g);
+      this.spotGlints[key] = g;
+    }
+    this.idleT = 0;
+    this.hintAt = 35; // first gentle hint after ~35 s without progress, then every ~45 s
     this.lines = this.buildLines();
     this.refreshHud();
+  }
+
+  // ---------------------------------------------------------------- guidance
+  get clueCount() {
+    return this.quest.state >= S.PLAY_DRUMS ? CLUE_TOTAL : this.clues.size;
+  }
+
+  // Objective text with the current investigation's progress (the story itself is unchanged).
+  progressObjective() {
+    const Q = this.quest;
+    if (Q.state === S.FIND_CORD) return `Investigate Hanae’s festival cart — the cord, the boards and the dust (${this.evidence.size} / 3 examined)`;
+    if (Q.state === S.ASK_SHOPKEEPER && !this.lead) return 'The dango crumbs point to Kenta’s dango stall — ask Kenta Mori what he saw';
+    if (Q.state === S.ASK_SHOPKEEPER && this.lead === 'north') return this.clues.has('den') ? 'Investigate the den again and name the thief' : 'Follow the paw prints up the north path — investigate where the thief hides';
+    return null;
+  }
+
+  hintText() {
+    const Q = this.quest;
+    const town = this.area === 'town';
+    switch (Q.state) {
+      case S.NOT_STARTED:
+        return town ? 'Hint: Hanae, the festival organizer, needs help — follow the gold marker and press E to talk.' : null;
+      case S.FIND_CORD:
+        return town ? `Hint: look closely around Hanae’s cart. The cord, the cart boards and the dust on the ground each hold a clue (${this.evidence.size} / 3) — walk up to a glint and press E.` : 'Hint: Hanae’s cart is in the Old Town — through the small torii on the game plaza.';
+      case S.ASK_SHOPKEEPER:
+        if (this.lead === 'north') return town ? 'Hint: follow Kenta’s lead up the north path and search the bushes at its end (gold marker).' : 'Hint: the north path is in the Old Town — through the small torii.';
+        return town ? 'Hint: the thief loves dango — talk to Kenta, the dango seller (the ? marker).' : 'Hint: Kenta’s dango stall is in the Old Town — through the small torii.';
+      case S.PLAY_DRUMS:
+        return 'Hint: the thief comes out when the drums play — play the taiko on the festival plaza.';
+      case S.FIND_TANUKI:
+        return town ? 'Hint: follow the jingling. Hold C to crouch, don’t run, and creep up from behind — tanuki can’t see behind them.' : 'Hint: the drums have played — return to the Old Town and listen for the bell.';
+      case S.TAKE_BELL:
+        return town ? 'Hint: the bell is lying where the thief dropped it — follow the gold marker and press E.' : 'Hint: the bell is lying in the Old Town where the thief dropped it.';
+      case S.RETURN_BELL:
+        return town ? 'Hint: bring the bell back to Hanae — follow the gold marker.' : 'Hint: Hanae is waiting in the Old Town.';
+      case S.RING_BELL:
+        return 'Hint: ring the Kagura Bell at the festival shrine, at the far end of the festival street (follow the arrow).';
+      case S.SPIRIT_REALM:
+        return 'Hint: step onto the haunted forest path by the game plaza and light the four shrine lanterns.';
+      case S.RETURN_SPIRIT:
+        return 'Hint: carry the festival spirit back to the shrine at the end of the festival street.';
+      default:
+        return null;
+    }
+  }
+
+  // A gentle, stage-specific hint after a while without any quest progress.
+  updateHints(dt) {
+    const Q = this.quest;
+    if (!Q || Q.state === S.COMPLETE) return;
+    if (this.area !== 'town' && Q.state === S.NOT_STARTED) return; // never nag before the quest has begun
+    const sig = `${Q.state}|${this.clues.size}|${this.lead}|${this.area}`;
+    if (sig !== this.progressSig) {
+      this.progressSig = sig;
+      this.idleT = 0;
+      this.hintAt = 35;
+    }
+    if (!this.player.enabled || this.ui.panelOpen || this.talking || this.struggle) return;
+    this.idleT += dt;
+    if (this.idleT < this.hintAt) return;
+    this.idleT = 0;
+    this.hintAt = 45;
+    const h = this.hintText();
+    if (h) {
+      this.lastHint = h;
+      this.ui.toast(h);
+    }
   }
 
   // ---------------------------------------------------------------- story events
@@ -171,7 +343,7 @@ export class TreasureHunt {
     for (const v of Object.values(this.villagers)) v.react('cheer', this.player.pos, ['The bell!', 'You found it!', 'The Kagura Bell!'][Math.floor(Math.random() * 3)]);
     this.dialog([{ name: 'The Kagura Bell', text: 'Five golden bells on a red handle, still warm from the lantern light. It rings softly as you lift it — <b>the festival heirloom is safe</b>.' }], () => {
       Q.advance(S.TAKE_BELL, S.RETURN_BELL);
-      this.ui.toast('Journal updated: The heirloom');
+      this.card('Heirloom recovered', 'The Kagura Bell', 'Five golden bells on a red handle, a little sticky with dango. The tanuki you tracked down let it go.', 'Bring the Kagura Bell back to Hanae (gold marker).');
     });
   }
 
@@ -362,58 +534,121 @@ export class TreasureHunt {
   }
 
   interact(v) {
-    if (!v.noticed) {
-      // Hailing works, but the villager is startled — perception decides how an approach plays out.
-      v.state = 'notice';
-      v.noticeT = 0;
-      v.lastSeen = 0;
-      v.say('Oh! You startled me!');
-      // They turn around, then the conversation starts on its own.
-      setTimeout(() => {
-        if (this.area === 'town' && !this.talking && !this.ui.panelOpen) this.interact(v);
-      }, 900);
-      return;
-    }
+    // Talking always starts at once. A villager who had not noticed you is startled first (one extra line).
+    const startled = !v.noticed;
     const set = this.lines[v.def.key];
     const lines = set[this.quest.state] || set.default;
     const Q = this.quest;
     v.state = 'talk';
+    v.lastSeen = 0;
     this.talking = v;
-    this.dialog(lines.map((text) => ({ name: v.name, role: v.role, text })), () => {
+    const pages = lines.map((text) => ({ name: v.name, role: v.role, text }));
+    if (startled) pages.unshift({ name: v.name, role: v.role, text: 'Oh! You startled me!' });
+    // The dialogue-completion callback drives the quest: no timers, no second press of E.
+    this.dialog(pages, () => {
       v.state = 'notice';
       v.lastSeen = 0;
       this.talking = null;
-      if (v.def.key === 'organizer') {
-        if (Q.advance(S.NOT_STARTED, S.FIND_CORD)) this.ui.toast('Quest started: The Missing Festival Heirloom');
-        else if (Q.advance(S.RETURN_BELL, S.RING_BELL)) this.ui.toast('Journal updated: The procession');
+      const key = v.def.key;
+      if (key === 'organizer') {
+        if (Q.advance(S.NOT_STARTED, S.FIND_CORD)) {
+          this.card('Case opened', 'The Missing Festival Heirloom', 'The Kagura Bell was taken from Hanae’s festival cart. The procession cannot begin until it is found.', 'Investigate Hanae’s cart — the glints mark what to examine.', 'Investigation started');
+        } else if (Q.advance(S.RETURN_BELL, S.RING_BELL)) {
+          Q.note('Case closed', 'The tanuki took the Kagura Bell for its dango. The bell is back with Hanae.');
+          this.card('Heirloom returned', 'Case closed in the Old Town', 'You read the cart, heard Kenta out, found the den, named the thief and caught it in the act. Hanae has her bell back — and asks you to carry it one last time.', 'Ring the Kagura Bell at the festival shrine (through the torii, at the end of the festival street).', 'Mystery solved');
+        }
+        return;
       }
-      // Investigation 2: collect the witnesses' accounts, then decide which lead is credible.
-      if (Q.state === S.ASK_SHOPKEEPER && !this.lead && ['shopkeeper', 'goro', 'aiko'].includes(v.def.key)) {
-        this.witnesses = this.witnesses || new Set();
-        this.witnesses.add(v.def.key);
-        const said = { shopkeeper: ['Kenta’s account', 'Saw it run up the north path. His dango vanished yesterday when the taiko started.'], goro: ['Goro’s account', 'Says a big two-legged figure left through the south gate. Admits his eyes are poor after dark.'], aiko: ['Aiko’s account', 'Heard rustling and a cat in the west alley.'] }[v.def.key];
-        Q.note(...said);
-        if (this.witnesses.size === 3) this.deduceLead();
-        else this.ui.toast(`Witness heard (${this.witnesses.size} / 3)`);
+      if (Q.state !== S.ASK_SHOPKEEPER) return;
+      // Kenta's account is the lead: his question opens right after he finishes talking.
+      if (key === 'shopkeeper' && !this.clues.has('kenta')) {
+        this.ask('kenta', () => {
+          this.lead = 'north';
+          this.discover('kenta', v.pos.clone(), null, this.progressObjective());
+        });
+      } else if (STATEMENTS[key] && !this.checked.has(key)) {
+        // Optional red herrings: weigh their story against the evidence.
+        this.ask(key, () => {
+          this.checked.add(key);
+          Q.note(STATEMENTS[key].name, STATEMENTS[key].note);
+          this.card('Statement checked', STATEMENTS[key].name, STATEMENTS[key].note, this.progressObjective() || Q.objective, 'Not a clue');
+        }, STATEMENTS[key]);
       }
     });
   }
 
-  // A deduction: the player picks an answer; a wrong one explains why it does not fit, then asks again.
-  deduce(title, question, options, onRight) {
+  // A question about what the player just examined or heard. Opens immediately; a wrong answer explains
+  // why it doesn't fit and asks again; the right one calls onRight exactly once.
+  ask(key, onRight, data = CLUES[key]) {
+    this.deduce(data.name, data.question, data.options, onRight, 'Investigation question');
+  }
+
+  // "Clue Discovered!" card: records the clue, updates progress, then (on Continue) the next objective.
+  discover(key, pos, next, nextText) {
+    const Q = this.quest;
+    const c = CLUES[key];
+    if (this.clues.has(key)) return next?.();
+    this.clues.add(key);
+    if (pos) Q.burst(pos);
+    sfx.chime();
+    setTimeout(() => sfx.suzu?.(), 200);
+    Q.note(`Clue: ${c.name}`, `${c.found} ${c.why.replace(/<[^>]+>/g, '')}`);
+    this.refreshHud();
+    this.card('🔎 Clue Discovered!', c.name, `${c.found}<br><br><b>Why it matters:</b> ${c.why}`, nextText, `Clue ${this.clues.size} / ${CLUE_TOTAL}`, next);
+  }
+
+  // A readable card that stays until Continue is clicked (or Enter). Shows the next objective if given.
+  card(kicker, title, body, nextText, tag, then) {
     const P = this.player;
     P.enabled = false;
     P.unlock();
+    const html = `<div class="dlg-role">${kicker}${tag ? ` · ${tag}` : ''}</div><h2 class="fin">${title}</h2><p>${body}</p>` +
+      (nextText ? `<p><b>Next:</b> ${nextText}</p>` : '') + '<p class="muted">Review all evidence any time in your journal (J).</p>';
+    const onKey = (e) => {
+      if (e.code !== 'Enter' || e.repeat) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      document.getElementById('panel-btn').click();
+    };
+    addEventListener('keydown', onKey, true);
+    this.ui.panel(html, () => {
+      removeEventListener('keydown', onKey, true);
+      P.enabled = true;
+      this.refreshHud();
+      then?.();
+    }, 'Continue');
+  }
+
+  // A question: pick an answer (click, or press 1-3). Movement keys and E/Space/Escape cannot close it.
+  // A wrong answer explains why it does not fit, then asks again; the right one continues the story.
+  deduce(title, question, options, onRight, kicker = 'Deduction') {
+    const P = this.player;
+    P.enabled = false;
+    P.unlock();
+    let answered = false;
+    const onKey = (e) => {
+      const n = /^Digit([1-9])$/.exec(e.code)?.[1] || /^Numpad([1-9])$/.exec(e.code)?.[1];
+      if (!n || e.repeat) return;
+      const b = document.querySelectorAll('#panel-choices .btn')[n - 1];
+      if (!b) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      b.click();
+    };
+    addEventListener('keydown', onKey, true);
     this.ui.complete(
-      `<div class="dlg-role">Deduction</div><h2 class="fin">${title}</h2><p>${question}</p><p class="muted">Your journal (J) holds everything you have found.</p>`,
-      options.map(([label, right, why]) => [label, () => {
+      `<div class="dlg-role">${kicker}</div><h2 class="fin">${title}</h2><p>${question}</p><p class="muted">Click an answer or press its number. Your journal (J) holds everything you have found.</p>`,
+      options.map(([label, right, why], i) => [`${i + 1}. ${label}`, () => {
+        removeEventListener('keydown', onKey, true);
+        if (answered) return;
+        answered = true;
         if (right) {
           sfx.chime();
           P.enabled = true;
           onRight();
         } else {
           sfx.fail?.();
-          this.dialog([{ name: 'That doesn’t fit', text: why }], () => this.deduce(title, question, options, onRight));
+          this.dialog([{ name: 'Not quite — think again', role: 'Hint', text: why }], () => this.deduce(title, question, options, onRight, kicker));
         }
       }]),
     );
@@ -426,36 +661,24 @@ export class TreasureHunt {
       ['A small animal with a sweet tooth', true, ''],
     ], () => {
       this.quest.advance(S.FIND_CORD, S.ASK_SHOPKEEPER);
-      this.quest.note('Deduction: the thief', 'A small animal with teeth, four-toed paws and a taste for dango — a tanuki?');
-      this.ui.toast('Deduction correct — now find out where it went. Ask around.');
+      this.quest.note('Deduction: what took the bell', 'A small animal with teeth, four-toed paws and a taste for dango.');
+      this.card('Deduction correct', 'A small animal with a sweet tooth', 'Chewed cord, dango crumbs and four-toed prints: the bell was taken by a small animal that loves dango.', this.progressObjective(), 'Cart solved');
     });
   }
 
-  deduceLead() {
-    this.deduce('Which lead do you follow?', 'Three townsfolk told three different stories. Only one fits the evidence from the cart.', [
-      ['Goro — the south gate', false, 'Goro saw a <b>big, two-legged</b> figure, and admits his eyes are poor. The thief is small and four-footed — and the prints at the cart lead <b>north</b>.'],
-      ['Aiko — the west alley', false, 'Aiko only <b>heard</b> rustling and a cat. Nothing she describes matches the jingling thief, and the prints don’t go west.'],
-      ['Kenta — the north path', true, ''],
-    ], () => {
-      this.lead = 'north';
-      this.quest.override = 'Follow Kenta’s lead up the north path — look for where the thief hides';
-      this.quest.note('Deduction: the lead', 'Kenta’s account matches the paw prints: the thief went up the north path.');
-      this.refreshHud();
-      this.ui.toast('Kenta’s story matches the paw prints. Search the north path.');
-    });
-  }
-
-  deduceWhen() {
-    this.deduce('When does the thief come out?', 'The den is empty. To catch the thief, you must know when it leaves its hiding place.', [
-      ['At dawn, when the town sleeps', false, 'Nothing points to dawn. Kenta’s dango vanished in the <b>evening</b> — and look at what the programme in the den says.'],
-      ['When someone leaves food out', false, 'Food is what it steals, not what calls it out. Kenta’s dango went missing <b>at a particular moment</b> — when?'],
-      ['When the festival drums play', true, ''],
+  // Final deduction, unlocked once all five clues are in the journal: name the thief.
+  deduceWho() {
+    if (this.quest.state !== S.ASK_SHOPKEEPER || this.clues.size < CLUE_TOTAL) return;
+    this.deduce('Who stole the Kagura Bell?', 'All five clues are in your journal: a chewed cord, dango crumbs, small four-toed prints heading north, Kenta’s masked runner — and a den full of dango skewers.', [
+      ['Goro’s big two-legged stranger', false, 'The thief is <b>small and four-footed</b> — the prints and Kenta both say so. Goro admitted his eyes are poor after dark.'],
+      ['A crow from the shrine roof', false, 'Crows don’t leave <b>four-toed paw prints</b>, and Kenta saw a <b>masked, furry</b> runner.'],
+      ['A dango-loving tanuki', true, ''],
     ], () => {
       this.quest.override = null;
       this.quest.advance(S.ASK_SHOPKEEPER, S.PLAY_DRUMS);
-      this.quest.note('Deduction: the timing', 'It comes out when the taiko plays and everyone looks the other way. Make the drums play.');
-      this.ui.toast('The drums! Play the taiko at the festival to draw the thief out.');
-    });
+      this.quest.note('Deduction: the thief', 'A tanuki — small, masked, four-toed and mad about dango. It comes out when the taiko drums play.');
+      this.card('Thief identified!', 'A dango-loving tanuki', 'Small, masked, four-toed and mad about dango — and it only comes out when the festival drums play and everyone looks the other way.', 'Return to the festival and play the taiko drums to draw the tanuki out.', 'Final deduction');
+    }, 'Final deduction');
   }
 
   dialog(pages, done) {
@@ -489,7 +712,8 @@ export class TreasureHunt {
     this.tanuki.reset();
     this.hinted = false;
     this.evidence = new Set();
-    this.witnesses = new Set();
+    this.clues = new Set();
+    this.checked = new Set();
     this.lead = null;
     if (this.area !== 'town') {
       this.enter();
@@ -569,33 +793,46 @@ export class TreasureHunt {
       case S.NOT_STARTED:
       case S.RETURN_BELL:
         return V.organizer.pos;
-      case S.FIND_CORD:
-        return Q.worldPoint('cart');
-      case S.ASK_SHOPKEEPER:
-        return null; // the player decides whom to question and which lead to follow
+      case S.FIND_CORD: {
+        // Nearest clue on the cart that has not been investigated yet.
+        const p = this.player.pos;
+        const left = ['cord', 'crumbs', 'tracks'].filter((k) => !this.evidence.has(k)).map((k) => this.spots[k].pos);
+        left.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+        return left[0] || Q.worldPoint('cart');
+      }
+      case S.ASK_SHOPKEEPER: {
+        return this.lead === 'north' ? this.denPos : V.shopkeeper.pos; // Kenta's stall, then the den
+      }
       case S.TAKE_BELL:
         return this.bellPos;
+      case S.PLAY_DRUMS:
+      case S.RING_BELL:
+      case S.SPIRIT_REALM:
+      case S.RETURN_SPIRIT:
+        return this.town.toWorld(3.2, 3.0); // the next step is at the festival: point to the town's torii exit
       default:
-        return null; // tracking the tanuki and the festival steps are not marked: listen, look, ask
+        return null; // tracking the tanuki is not marked: listen, look and sneak
     }
   }
 
-  // People to talk to get a marker; clues and the thief must be found by looking and listening.
+  // Gold beacon above the next goal (witnesses still to question wear their own ? marker instead).
   get beaconFor() {
     const st = this.quest.state;
-    return st === S.NOT_STARTED || st === S.RETURN_BELL;
+    return st !== S.FIND_TANUKI && st !== S.COMPLETE && !(st === S.ASK_SHOPKEEPER && this.lead !== 'north'); // Kenta wears a ? marker
   }
 
   refreshHud() {
     const Q = this.quest;
     if (!Q) return;
     const active = true; // the story is the spine of the game: always show the current objective
-    this.ui.questHud(active ? { title: 'The Lost Festival Spirit', objective: Q.objective, clues: Q.clues, bell: Q.hasBell, done: Q.state === S.COMPLETE } : null);
+    if (Q.state === S.FIND_CORD || Q.state === S.ASK_SHOPKEEPER) Q.override = this.progressObjective();
+    this.ui.questHud(active ? { title: 'The Lost Festival Spirit', objective: Q.objective, clues: this.clueCount, total: CLUE_TOTAL, bell: Q.hasBell, done: Q.state === S.COMPLETE } : null);
     this.ui.questJournal(Q.journal(), Q.objective);
   }
 
   // Festival-side guidance for the steps that happen there (direct line: the festival is open ground).
   updateFestival(dt) {
+    this.updateHints(dt);
     const st = this.quest?.state;
     const goal = this.festivalGoal ?? (st === S.NOT_STARTED ? FESTIVAL.townGate : st === S.PLAY_DRUMS ? FESTIVAL.taiko : st === S.RING_BELL || st === S.RETURN_SPIRIT ? FESTIVAL.shrine : st === S.SPIRIT_REALM ? FESTIVAL.forest : null);
     this.dirT = (this.dirT || 0) - dt;
@@ -614,6 +851,7 @@ export class TreasureHunt {
     if (this.area !== 'town') return this.updateFestival(dt);
     const p = this.player;
     if (this.struggle) this.updateStruggle(dt);
+    this.updateHints(dt);
     this.tanuki.update(dt, t, p);
     // The stolen bell jingles as the tanuki moves: louder when close, muffled behind buildings.
     if (this.quest.state === S.FIND_TANUKI && this.tanuki.root.visible) {
@@ -633,8 +871,21 @@ export class TreasureHunt {
     }
     for (const v of Object.values(this.villagers)) v.update(dt, t, p, this.mode, this.debug);
     // The organizer shows a marker when she is the next person to talk to.
-    this.villagers.organizer.marker.visible = false;
-    this.villagers.shopkeeper.marker.visible = false;
+    const st = this.quest.state;
+    const asking = st === S.ASK_SHOPKEEPER && !this.lead;
+    for (const [k, v] of Object.entries(this.villagers)) {
+      v.marker.visible = !this.talking && (k === 'organizer' ? st === S.NOT_STARTED || st === S.RETURN_BELL : asking && k === 'shopkeeper');
+    }
+    // Small glints on clue spots that still need investigating.
+    for (const [k, g] of Object.entries(this.spotGlints)) {
+      const sp = this.spots[k];
+      const on = sp.active() && Math.hypot(sp.pos.x - p.pos.x, sp.pos.z - p.pos.z) < 25;
+      g.visible = on;
+      if (on) {
+        g.position.set(sp.pos.x, this.town.heightAt(sp.pos.x, sp.pos.z) + (k === 'den' ? 0.5 : 0.35) + Math.sin(t * 3 + sp.pos.x) * 0.05, sp.pos.z);
+        g.material.opacity = 0.55 + Math.sin(t * 6 + sp.pos.z) * 0.3;
+      }
+    }
     this.quest.update(dt, t, p.pos);
 
     // Guidance: a gold marker above the next goal (visible through buildings), plus direction + distance.

@@ -153,7 +153,7 @@ export function createUI() {
       }
       el.style.display = 'block';
       el.classList.toggle('done', !!q.done);
-      const pips = [0, 1, 2].map((i) => `<span class="pip ${i < q.clues ? 'on' : ''}"></span>`).join('');
+      const pips = Array.from({ length: q.total || 3 }, (_, i) => `<span class="pip ${i < q.clues ? 'on' : ''}"></span>`).join('');
       el.innerHTML = `<div class="qt">${q.title}</div><div class="qo">${q.done ? '✔ ' : ''}${q.objective}</div>` +
         `<div class="qc">Clues ${pips}${q.bell ? ' · Kagura Bell in hand' : ''}</div><div class="qd" id="qdir"></div>`;
     },
