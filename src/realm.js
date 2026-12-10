@@ -6,10 +6,13 @@ import { angleDamp, glowTexture } from './util.js';
 // Spirit Realm chapter: the haunted forest path becomes the spirit world. The player sneaks past the
 // patrolling onibi (SpiritPatrol: FOV + tree line of sight, checkpoints) to a clearing where a corrupted
 // guardian holds the festival spirit. Guardian encounter: light four shrine lanterns before time runs out.
+// The lanterns weaken the guardian and reveal the bound spirit; the player then uses the Kagura Bell in the
+// Sacred Bell Ritual (three timed rings) to break the binding, watches the release, and walks back out.
+// Phases: path -> guardian -> bound -> ritual -> won (release) -> freed (walk out) -> off.
 // The guardian sees with a vision cone (distance + FOV + line of sight past the trees), hunts the player
 // when it spots them, investigates the sound of each lantern being lit, and on contact knocks the player
 // back and snuffs out one lantern.
-const TIME = 150; // seconds for the lantern challenge
+const TIME = 180; // seconds for the lantern challenge
 const G_RANGE = 9;
 const G_FOV = 70;
 
@@ -62,7 +65,7 @@ export class SpiritRealm {
     });
     for (const L of this.lanterns) {
       world.addInteractable({
-        id: 'realm-lantern', pos: L.pos, radius: 1.5,
+        id: 'realm-lantern', pos: L.pos, radius: 1.8,
         label: 'Light the shrine lantern',
         enabled: () => this.phase === 'guardian' && !L.lit,
         action: () => this.light(L),
@@ -108,6 +111,67 @@ export class SpiritRealm {
     this.spirit.scale.setScalar(1.2);
     this.spirit.visible = false;
     scene.add(this.spirit);
+    // Binding around the trapped spirit: two dark rings that fade as the bell rings true.
+    this.binding = new THREE.Group();
+    for (const [r, tilt] of [[0.75, 0.5], [0.6, -0.7]]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.035, 6, 40), new THREE.MeshBasicMaterial({ color: '#6a1030', transparent: true, opacity: 0.85, depthWrite: false }));
+      ring.rotation.x = tilt;
+      this.binding.add(ring);
+    }
+    this.binding.visible = false;
+    scene.add(this.binding);
+    // "Begin Spirit Ritual" at the bound spirit (after the short explanation has been shown).
+    world.addInteractable({
+      id: 'realm-ritual', pos: this.center, radius: 3.0, priority: true,
+      label: () => (this.hits ? `Continue the Spirit Ritual (${this.hits} / 3)` : 'Begin Spirit Ritual — ring the Kagura Bell'),
+      enabled: () => this.phase === 'bound' && this.explained,
+      action: () => this.startRitual(),
+    });
+  }
+
+  // Where the player should go next (for the HUD arrow) during the chapter.
+  goal(from) {
+    if (this.phase === 'path') return this.entry;
+    if (this.phase === 'guardian') {
+      const left = this.lanterns.filter((l) => !l.lit);
+      left.sort((a, b) => a.pos.distanceTo(from) - b.pos.distanceTo(from));
+      return left[0]?.pos || this.center;
+    }
+    if (this.phase === 'bound' || this.phase === 'ritual') return this.center;
+    if (this.phase === 'freed') return this.exitPos;
+    return null;
+  }
+
+  get exitPos() {
+    return this.kimo.interact.pos;
+  }
+
+  // Objective line for the quest HUD while the chapter runs.
+  objective() {
+    if (this.phase === 'path') return 'Use the sacred bell to free the trapped spirit — slip past the wandering spirits to the clearing';
+    if (this.phase === 'guardian') {
+      const m = Math.floor(this.timer / 60);
+      const sec = String(Math.floor(this.timer % 60)).padStart(2, '0');
+      return `Light the four shrine lanterns to weaken the guardian (${this.litCount} / 4 · ${m}:${sec}) — stay out of its red light`;
+    }
+    if (this.phase === 'bound') return 'The spirit is bound in the clearing — go to it and press E to begin the Spirit Ritual';
+    if (this.phase === 'ritual') return `Sacred Bell Ritual: ${this.hits} / 3 — press Space when the marker is in the gold zone`;
+    if (this.phase === 'won') return 'The binding breaks…';
+    if (this.phase === 'freed') return 'Spirit freed! Walk back out of the forest to the entrance by the game plaza (follow the arrow)';
+    return null;
+  }
+
+  // Minimap markers for the chapter (festival map).
+  mapMarkers(from) {
+    const out = [];
+    if (this.phase === 'guardian') {
+      const g = this.goal(from);
+      for (const L of this.lanterns) out.push({ p: L.pos, icon: '🏮', alpha: L.lit ? 0.4 : 1, ring: L.pos === g });
+      out.push({ p: this.center, icon: '✨', alpha: 0.5 });
+    } else if (this.phase === 'path') out.push({ p: this.entry, icon: '✨', ring: true });
+    else if (this.phase === 'bound' || this.phase === 'ritual') out.push({ p: this.center, icon: '✨', ring: true });
+    else if (this.phase === 'freed') out.push({ p: this.exitPos, icon: '⛩️', ring: true });
+    return out;
   }
 
   // Cross-fade the guardian's animation.
@@ -129,6 +193,8 @@ export class SpiritRealm {
     if (this.active) return;
     this.active = true;
     this.phase = 'path';
+    this.hits = 0;
+    this.explained = false;
     this.kimo.spiritPatrol.start(() => this.caughtOnPath());
     this.checkpoint = this.curve.getPointAt(0.02).setY(0);
     this.ui.toast('The air turns cold. You have stepped into the spirit realm.');
@@ -157,6 +223,9 @@ export class SpiritRealm {
     this.grace = 2;
     this.gPos.copy(this.center);
     this.gState = 'patrol';
+    this.cone.visible = true;
+    this.binding.visible = false;
+    this.spirit.visible = false;
     this.guardian.visible = true;
     for (const L of this.lanterns) {
       L.g.visible = true;
@@ -181,16 +250,169 @@ export class SpiritRealm {
     // The guardian hears the lantern catch and comes to investigate.
     this.gTarget = L.pos.clone();
     if (this.gState === 'patrol') this.gState = 'search';
-    if (this.litCount === 4) this.win();
+    if (this.litCount === 4) this.weaken();
     else this.ui.toast(`Shrine lantern lit (${this.litCount} / 4) — the guardian heard that…`);
+  }
+
+  // All four lanterns burn: the guardian is held in their light and the bound spirit appears.
+  weaken() {
+    this.phase = 'bound';
+    this.gState = 'held';
+    this.cone.visible = false;
+    this.play('Flinch', 0.1);
+    this.oneShot = 0;
+    sfx.suzu();
+    this.spirit.visible = true;
+    this.binding.visible = true;
+    this.binding.children.forEach((r) => (r.material.opacity = 0.85));
+    this.ui.flash();
+    this.ui.toast('The four lanterns hold the guardian in their light. The festival spirit is bound in the clearing — go to it!');
+  }
+
+  // Short explanation when the player reaches the bound spirit (once); then the ritual prompt shows.
+  explain() {
+    this.explained = true;
+    const P = G.player;
+    P.enabled = false;
+    P.vel.set(0, 0, 0);
+    this.ui.dialogue([
+      { name: 'The festival spirit', role: 'Bound in the clearing', text: 'A small golden light trembles inside two dark rings — the guardian’s binding. It is the voice of the <b>Kagura Bell</b>.' },
+      { name: 'A voice in the trees', text: 'The bell remembers its spirit. Ring it <b>in time with the spirit’s pulse</b> — three true rings, and the binding breaks.' },
+      { name: 'How to do it', role: 'Sacred Bell Ritual', text: 'A marker swings across a bar. Press <b>Space</b> when it is inside the <b>gold zone</b>. Three hits free the spirit. A miss is fine — just try again.' },
+    ], () => (P.enabled = true));
+  }
+
+  // ---------------------------------------------------------------- the Sacred Bell Ritual
+  startRitual() {
+    if (this.phase !== 'bound') return;
+    this.phase = 'ritual';
+    const P = G.player;
+    P.enabled = false;
+    P.vel.set(0, 0, 0);
+    // Face the spirit.
+    P.yaw = Math.atan2(-(this.center.x - P.pos.x), -(this.center.z - P.pos.z));
+    this.rit = { t: 0, ready: 1.2, speed: 1.3 + this.hits * 0.15, zone: 0.32 * Math.pow(0.88, this.hits), center: 0.5, phase: -Math.PI / 2, fb: '', fbT: 0, done: undefined };
+    this.ritEl = this.ritEl || Object.assign(document.createElement('div'), { id: 'ritual' });
+    if (!this.ritEl.parentNode) document.body.appendChild(this.ritEl);
+    this.ritEl.classList.add('on');
+    this.ritKey = (e) => {
+      if (this.phase !== 'ritual') return;
+      if (e.code === 'Space' || e.code === 'KeyE') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!e.repeat) this.ring();
+      } else if (e.code === 'Escape' || e.code === 'KeyX') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        this.endRitual(false); // step back: progress is kept, press E at the spirit to continue
+      }
+    };
+    addEventListener('keydown', this.ritKey, true);
+    sfx.whisper?.();
+  }
+
+  ritMarker() {
+    const r = this.rit;
+    return 0.5 + 0.5 * Math.sin(r.phase + Math.max(0, r.t - r.ready) * r.speed);
+  }
+
+  ritFx(cls, text, color) {
+    this.rit.fb = `<span style="color:${color}">${text}</span>`;
+    this.rit.fbT = 0.9;
+    this.ritEl.classList.remove('hit', 'miss');
+    void this.ritEl.offsetWidth;
+    this.ritEl.classList.add(cls);
+  }
+
+  ring() {
+    const r = this.rit;
+    if (!r || r.t < r.ready || r.done !== undefined) return; // presses during "Get ready" are ignored
+    const m = this.ritMarker();
+    if (Math.abs(m - r.center) <= r.zone / 2) {
+      this.hits++;
+      sfx.suzu();
+      sfx.chime();
+      G.player.shake = 0.06;
+      this.play('Flinch', 0.1);
+      this.binding.children.forEach((ring) => (ring.material.opacity = 0.85 * (1 - this.hits / 3)));
+      this.ritFx('hit', ['', 'The bell rings true — the binding weakens!', 'Again! The rings are cracking!', 'The binding breaks!'][this.hits], '#7cf29a');
+      if (this.hits >= 3) {
+        r.done = 0.9;
+        return;
+      }
+      r.zone *= 0.88;
+      r.speed *= 1.12;
+      r.center = 0.3 + Math.random() * 0.4;
+    } else {
+      sfx.fail?.();
+      this.ritFx('miss', m < r.center ? 'Too early — wait for the gold zone' : 'Too late — catch it on the next swing', '#ff8a6a');
+    }
+  }
+
+  endRitual(success) {
+    removeEventListener('keydown', this.ritKey, true);
+    this.ritEl?.classList.remove('on');
+    this.rit = null;
+    G.player.enabled = true;
+    if (success) this.win();
+    else {
+      this.phase = 'bound';
+      this.ui.toast(`Ritual paused (${this.hits} / 3). Press E at the spirit to continue.`);
+    }
+  }
+
+  updateRitual(dt) {
+    const r = this.rit;
+    r.t += dt;
+    r.fbT -= dt;
+    if (r.done !== undefined && (r.done -= dt) <= 0) return this.endRitual(true);
+    const m = this.ritMarker();
+    const pips = [0, 1, 2].map((i) => `<span class="${i < this.hits ? 'on' : 'off'}">🔔</span>`).join('');
+    const sub = r.t < r.ready ? 'Get ready… press <b>SPACE</b> when the white marker is inside the gold zone' : 'Press <b>SPACE</b> in the gold zone · misses are fine, keep trying · <b>Esc</b> to step back';
+    this.ritEl.innerHTML = `<div class="dt">Sacred Bell Ritual: ${this.hits} / 3</div><div class="ds">${sub}</div>
+      <div class="track"><div class="zone" style="left:${(r.center - r.zone / 2) * 100}%;width:${r.zone * 100}%"></div><div class="marker" style="left:${m * 100}%"></div></div>
+      <div class="pips">${pips}</div><div class="fb" style="opacity:${r.fbT > 0 ? 1 : 0}">${r.fb}</div>`;
   }
 
   win() {
     this.phase = 'won';
     this.wonT = 0;
+    this.binding.visible = false;
     this.play('Death', 0.2);
     sfx.suzu();
     this.ui.toast('The guardian’s darkness breaks apart. The festival spirit is free!');
+  }
+
+  // After the release: the story resolution, then the player walks out (or returns at once).
+  freedCard() {
+    const P = G.player;
+    P.enabled = false;
+    P.unlock?.();
+    this.ui.complete(
+      `<div class="dlg-role">Spirit Freed</div><h2 class="fin">Spirit Freed — Test of Courage Complete!</h2>
+       <p>Three true rings of the Kagura Bell broke the guardian’s binding. The old guardian’s darkness melted away, and the festival spirit — the voice of the bell — is free. It settles at your shoulder, warm and golden, ready to go home.</p>
+       <p><b>Next:</b> carry the spirit back to the <b>shrine at the end of the festival street</b> to restore the festival lights and complete the quest.</p>
+       <p class="muted">To leave: walk back along the lantern path to the forest entrance by the game plaza (red arrow, ⛩️ on the map) — or return straight away.</p>`,
+      [
+        ['Walk back through the forest', () => (P.enabled = true)],
+        ['Return to the festival now', () => this.ui.fade?.(() => {
+          P.place(new THREE.Vector3(32, 0, -1.4), Math.PI);
+          P.vel.set(0, 0, 0);
+          this.leave();
+          P.enabled = true;
+        })],
+      ],
+    );
+  }
+
+  // The player is out of the forest: the chapter ends (the haunted music lasts until here).
+  leave() {
+    if (this.phase !== 'freed') return;
+    this.phase = 'off';
+    this.active = false;
+    this.spirit.visible = false;
+    for (const L of this.lanterns) L.src.pos.set(L.pos.x, -50, L.pos.z);
+    this.ui.toast('You step out of the spirit realm. Carry the festival spirit to the shrine.');
   }
 
   fail(reason) {
@@ -306,6 +528,19 @@ export class SpiritRealm {
       this.note = `Shrine lanterns ${this.litCount} / 4 · ${m}:${sec} · ${this.gState === 'hunt' ? 'it has seen you!' : this.gState === 'search' ? 'it is searching' : 'stay out of its red light'}`;
       return;
     }
+    if (this.phase === 'bound' || this.phase === 'ritual') {
+      // The guardian stands frozen in the lantern light; the bound spirit pulses in the clearing.
+      this.mixer?.update(dt);
+      this.guardian.position.set(this.gPos.x, this.mixer ? 0 : 0.2, this.gPos.z);
+      this.spirit.position.set(this.center.x, 1.3 + Math.sin(t * 2) * 0.08, this.center.z);
+      this.spirit.material.color.set(this.hits >= 2 ? '#ffd77a' : this.hits === 1 ? '#e8a070' : '#b06a80');
+      this.spirit.material.opacity = 0.45 + Math.sin(t * 5) * 0.2 + this.hits * 0.12;
+      this.binding.position.copy(this.spirit.position);
+      this.binding.rotation.y += dt * (1.2 - this.hits * 0.3);
+      if (this.phase === 'bound' && !this.explained && P.enabled && Math.hypot(P.pos.x - this.center.x, P.pos.z - this.center.z) < 4.5) this.explain();
+      if (this.phase === 'ritual' && this.rit) this.updateRitual(dt);
+      return;
+    }
     if (this.phase === 'won') {
       this.wonT += dt;
       const k = Math.min(1, this.wonT / 2.5);
@@ -313,24 +548,40 @@ export class SpiritRealm {
       const fadeK = Math.max(0, (this.wonT - 1.6) / 1.4);
       this.guardian.scale.setScalar(this.gScale * (1 - fadeK));
       this.spirit.visible = true;
-      this.spirit.position.set(this.gPos.x, 1.2 + k * 1.5 + Math.sin(t * 3) * 0.1, this.gPos.z);
+      this.spirit.material.color.set('#ffd77a');
+      this.spirit.position.set(this.center.x, 1.2 + k * 1.5 + Math.sin(t * 3) * 0.1, this.center.z);
       this.spirit.material.opacity = 0.6 + Math.sin(t * 6) * 0.3;
       if (this.wonT > 3) {
         this.guardian.visible = false;
         this.guardian.scale.setScalar(this.gScale);
         this.play('Idle', 0);
-        this.spirit.visible = false;
-        this.phase = 'off';
-        this.active = false;
-        for (const L of this.lanterns) L.src.pos.set(L.pos.x, -50, L.pos.z);
-        this.onDone?.();
+        this.phase = 'freed';
+        this.onDone?.(); // quest: carry the spirit back to the shrine (advances exactly once)
+        this.freedCard();
+      }
+      return;
+    }
+    if (this.phase === 'freed') {
+      // The freed spirit floats at the player's shoulder until they leave the forest.
+      this.spirit.position.set(P.pos.x + Math.sin(t) * 0.5, 1.9 + Math.sin(t * 3) * 0.08, P.pos.z + Math.cos(t) * 0.5);
+      this.spirit.scale.setScalar(0.6);
+      const near = this.kimo.nearestT(P.pos);
+      if (P.enabled && (P.pos.distanceTo(this.exitPos) < 3 || (near.d < 4 && (near.t < 0.03 || near.t > 0.97)))) {
+        this.spirit.scale.setScalar(1.2);
+        this.leave();
       }
     }
   }
 
   reset() {
+    if (this.rit) this.endRitual(false);
     this.active = false;
     this.phase = 'off';
+    this.hits = 0;
+    this.explained = false;
+    this.cone.visible = true;
+    this.binding.visible = false;
+    this.spirit.scale.setScalar(1.2);
     this.guardian.visible = false;
     this.spirit.visible = false;
     this.kimo.spiritPatrol.stop();

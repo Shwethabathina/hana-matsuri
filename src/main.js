@@ -648,6 +648,19 @@ function drawMinimap(npcs) {
     mm.globalAlpha = done ? 0.45 : 1;
     mm.fillText(ic, mmX(p.x), mmY(p.z));
   }
+  // Spirit Realm chapter: highlight where to go (entrance, lanterns, the bound spirit, the way out).
+  const rm = realm?.active ? realm.mapMarkers(player.pos) : hunt?.quest?.state === QS.SPIRIT_REALM && hunt.area === 'festival' ? [{ p: L.kimoEntrance, icon: '✨', ring: true }] : [];
+  for (const m of rm) {
+    mm.globalAlpha = m.alpha ?? 1;
+    if (m.ring) {
+      mm.strokeStyle = 'rgba(255,214,90,0.95)';
+      mm.lineWidth = 3;
+      mm.beginPath();
+      mm.arc(mmX(m.p.x), mmY(m.p.z), 13 + Math.sin(performance.now() / 250) * 3, 0, 7);
+      mm.stroke();
+    }
+    mm.fillText(m.icon, mmX(m.p.x), mmY(m.p.z));
+  }
   mm.globalAlpha = 1;
   mm.fillStyle = '#ffe9c0';
   for (const a of npcs.agents) {
@@ -714,6 +727,13 @@ async function boot() {
     onDone: () => {
       if (hunt?.quest.advance(QS.SPIRIT_REALM, QS.RETURN_SPIRIT)) ui.toast('Journal updated: The guardian — carry the spirit back to the shrine');
     },
+  });
+  // Clear prompt at the haunted path while the spirit waits (walking onto the path still starts it too).
+  world.addInteractable({
+    id: 'realm-enter', pos: L.kimoEntrance.clone(), radius: 2.6, priority: true,
+    label: 'Enter the spirit realm — free the trapped spirit with the Kagura Bell',
+    enabled: () => hunt?.quest?.state === QS.SPIRIT_REALM && !realm.active && !kimo.active && hunt.area === 'festival',
+    action: () => realm.start(),
   });
 
   // Everything that blocks movement is registered: rasterise the nav grid.
@@ -890,6 +910,7 @@ let perfN = 0;
 
 let cpuMs = 0;
 let realmNoteT = 0;
+let realmObjective = null; // the chapter's objective replaces the quest line only while it runs
 let lastFinaleState = 'idle';
 let inForest = false;
 let finaleScreen = false; // the "Festival Restored" screen of the show that just ended
@@ -933,12 +954,16 @@ function frame() {
     const st = hunt.quest.state;
     if (st === QS.SPIRIT_REALM && !realm.active && !kimo.active && hunt.area === 'festival' && Math.hypot(player.pos.x - L.kimoEntrance.x, player.pos.z - L.kimoEntrance.z) < 2.5) realm.start();
     realm.update(dt, elapsed);
-    hunt.festivalGoal = realm.active ? (realm.phase === 'path' ? realm.entry : realm.phase === 'guardian' ? null : null) : null;
-    if (realm.phase === 'guardian') {
-      realmNoteT -= dt;
-      if (realmNoteT <= 0) {
-        realmNoteT = 0.2;
-        ui.questNote(realm.note);
+    hunt.festivalGoal = realm.active ? realm.goal(player.pos) : null;
+    // The chapter's live objective (lantern count and time, ritual progress, how to leave) in the quest panel.
+    realmNoteT -= dt;
+    if (realmNoteT <= 0) {
+      realmNoteT = 0.25;
+      const obj = realm.active ? realm.objective() : null;
+      if (obj !== realmObjective) {
+        realmObjective = obj;
+        hunt.quest.override = obj;
+        hunt.refreshHud();
       }
     }
     // The lights fade while the festival spirit is lost; they return when it is restored.

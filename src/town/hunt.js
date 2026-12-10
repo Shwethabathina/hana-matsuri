@@ -283,7 +283,7 @@ export class TreasureHunt {
       case S.RING_BELL:
         return 'Hint: ring the Kagura Bell at the festival shrine, at the far end of the festival street (follow the arrow).';
       case S.SPIRIT_REALM:
-        return 'Hint: step onto the haunted forest path by the game plaza and light the four shrine lanterns.';
+        return 'Hint: go to the haunted path by the game plaza (✨ on the map) and press E. Light the four lanterns, then ring the bell at the bound spirit.';
       case S.RETURN_SPIRIT:
         return 'Hint: carry the festival spirit back to the shrine at the end of the festival street.';
       default:
@@ -465,7 +465,9 @@ export class TreasureHunt {
         { name: 'A voice in the trees', text: 'Walk the haunted path. Slip past the wandering spirits. Light the four shrine lanterns in the clearing, and the guardian will let it go.' },
       ], () => {
         Q.advance(S.RING_BELL, S.SPIRIT_REALM);
-        this.ui.toast('Journal updated: A hollow ring');
+        this.card('Final objective', 'Use the sacred bell to free the trapped spirit',
+          'The bell’s spirit is bound by the forest guardian. <b>1.</b> Enter the haunted path beside the game plaza and slip past the wandering spirits. <b>2.</b> Light the four shrine lanterns in the clearing to weaken the guardian. <b>3.</b> Go to the bound spirit and ring the Kagura Bell in the <b>Sacred Bell Ritual</b> to break the binding.',
+          'Go to the haunted path entrance by the game plaza (✨ on the map, follow the arrow) and press E.', 'Kagura Bell in hand');
       });
       return true;
     }

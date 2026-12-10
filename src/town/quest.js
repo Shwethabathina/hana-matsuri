@@ -28,7 +28,7 @@ const OBJECTIVES = {
   [S.TAKE_BELL]: 'Pick up the Kagura Bell',
   [S.RETURN_BELL]: 'Bring the Kagura Bell back to Hanae',
   [S.RING_BELL]: 'Ring the Kagura Bell at the festival shrine',
-  [S.SPIRIT_REALM]: 'Enter the haunted forest path and free the festival spirit',
+  [S.SPIRIT_REALM]: 'Use the sacred bell to free the trapped spirit — enter the haunted path by the game plaza',
   [S.RETURN_SPIRIT]: 'Bring the festival spirit back to the shrine',
   [S.COMPLETE]: 'The festival spirit is restored — enjoy the night',
 };
@@ -63,7 +63,7 @@ export class HeirloomQuest {
   }
 
   get hasBell() {
-    return this.state === S.RETURN_BELL || this.state === S.RING_BELL;
+    return this.state >= S.RETURN_BELL && this.state <= S.RETURN_SPIRIT; // the bell stays with the player until the end
   }
 
   // Story entries plus the evidence notebook the player fills during the investigation.
