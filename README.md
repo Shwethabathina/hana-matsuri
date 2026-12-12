@@ -161,6 +161,33 @@ The deepest system in the project ([`src/games/goldfish.js`](src/games/goldfish.
 
 ---
 
+## Old Town — The Missing Festival Heirloom
+
+The festival also has a story-driven detective adventure in **Old Town**. The festival's sacred **Kagura Bell** has disappeared, and the player investigates the clues, interviews witnesses, and identifies the culprit before recovering it.
+
+| Old Town exploration | Investigating the festival streets |
+|---|---|
+| ![Nighttime Old Town gameplay, lantern-lit street and quest HUD](docs/screenshots/old-town-investigation.jpg) | ![Old Town festival street and traditional buildings](docs/screenshots/old-town-street.jpg) |
+
+**How the investigation plays:**
+
+1. **Open the case:** Speak to organizer Hanae to learn about the missing bell and get a clear objective.
+2. **Examine evidence:** Inspect the cart's cord, paw prints, and dango crumbs. Each relevant clue triggers an investigation question; a correct answer records the evidence.
+3. **Question witnesses:** Speak to Kenta at the dango stall, and optionally check the stories of other townspeople. The clue journal and map markers guide the next step.
+4. **Make the deduction:** Follow the evidence to the den and identify the **tanuki** as the thief.
+5. **Recover the bell:** Use the Taiko performance as part of the pursuit, sneak up on the tanuki, and complete a three-success timing struggle to retrieve the heirloom.
+6. **Close the case:** Return the bell and follow the quest's shrine/story resolution to receive the Treasure Hunt emblem.
+
+The investigation was refined after testing: evidence questions now appear directly after the relevant interaction, wrong answers give hints and allow retries, and **Clue Discovered** cards, an evidence journal, objective guidance, and minimap markers make progress clear. These changes preserve the mystery while removing the need to wait for unexplained question triggers.
+
+### Haunted forest — Test of Courage
+
+![Test of Courage forest path with in-game objective and stealth atmosphere](docs/screenshots/haunted-forest.jpg)
+
+In **Test of Courage**, players explore a haunted forest, search for the required ofuda seals, and avoid yokai. Enemy perception combines distance, field of view, occlusion checks, sound response, and patrol/investigate/chase behavior. Crouching, hiding, lantern management, and distractions create stealth decisions. The challenge connects to the five-emblem festival progression.
+
+---
+
 ## Fireworks finale
 
 ![Fireworks over the cherry grove](docs/screenshots/fireworks.jpg)
@@ -171,6 +198,37 @@ A real-time particle system ([`src/fireworks.js`](src/fireworks.js)):
 - **Light and smoke:** each burst briefly lights the festival below, and smoke puffs drift away.
 - **Patterns:** they depend on what the player completed: goldfish glitter, taiko double rings, shooting-gallery crossettes, ghost willows from kimodameshi, and sakura bursts from the shrine.
 - **Crowd:** visitors walk to the viewing area to watch.
+
+### Riverfront reflections and lantern release
+
+The final celebration also takes place along a nighttime river framed by sakura trees, traditional buildings and warm festival lighting.
+
+- **Reflective water:** a planar reflection surface captures the riverfront scenery and celebration lights; animated normal-map movement and Fresnel shading give the water a flowing, view-dependent appearance.
+- **Floating water lanterns:** up to **150** lanterns travel across the river, using instancing to keep the scene efficient.
+- **Sky lanterns:** up to **320** lanterns rise into the night sky during the celebration.
+- **Fireworks over water:** colorful firework bursts appear above the river and in its reflections, linking the particle effects to the final riverfront scene.
+- **Finale progression:** the riverfront lantern release and fireworks form the concluding celebration after the required festival activities are completed.
+
+
+### Final lantern show — the festival ending
+
+The final reward is a **nighttime riverfront celebration**, not only a burst of fireworks. Once the player has completed the required festival activities and collected the **five emblems**, the ending can begin with the **lantern release**, followed by the fireworks show and concluding celebration.
+
+| Reflections across the river | Floating lanterns on the water |
+|---|---|
+| ![Sakura trees, riverfront buildings, and lantern reflections at night](docs/screenshots/river-reflections.jpg) | ![Warm floating lanterns glowing beside the reflective nighttime river](docs/screenshots/lantern-release.jpg) |
+
+![Final fireworks filling the sky and reflecting on the river beside sakura trees](docs/screenshots/river-fireworks.jpg)
+
+**What the player experiences:**
+
+1. Finish the festival's emblem-based activities, including the Old Town mystery and Test of Courage.
+2. Unlock and begin the final **Lantern Festival** celebration.
+3. Watch floating paper lanterns travel down the reflective river while sky lanterns rise above the festival.
+4. Experience colorful particle fireworks and their reflections across the water, framed by illuminated buildings and cherry blossoms.
+5. Reach the celebratory end state, completing the connected festival journey.
+
+**Behind the visuals:** the river uses a planar `Reflector` with normal-map movement and Fresnel-style view-dependent shading; the scene supports up to **150 instanced water lanterns** and **320 sky lanterns**, with lightweight fireworks particles. Together these elements deliver the final cinematic nighttime atmosphere while controlling rendering overhead.
 
 ---
 
